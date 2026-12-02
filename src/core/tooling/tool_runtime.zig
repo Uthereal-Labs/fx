@@ -154,6 +154,8 @@ pub const Context = struct {
     gateway_chat_url: []const u8,
     gateway_models_path: []const u8 = "/v1/models",
     agent_step_limit: usize,
+    /// Delegated turns inherit the final tool-free iteration of their root turn.
+    finish_root_iteration: bool = false,
     fast_mode: bool = false,
     ultrafast_mode: bool = false,
     effort: types.ReasoningEffort = .auto,

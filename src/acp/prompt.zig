@@ -470,6 +470,7 @@ const AcpContext = struct {
             .gateway_chat_url = self.state.cfg.gateway_chat_url,
             .gateway_models_path = self.state.cfg.gateway_models_path,
             .agent_step_limit = session.agent_step_limit,
+            .finish_root_iteration = session.finish_root_iteration,
             .fast_mode = session.fast_mode,
             .ultrafast_mode = session.ultrafast_mode,
             .effort = session.effort,

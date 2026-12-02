@@ -7018,8 +7018,12 @@ fn processQueuedPromptLoop(
     var step: usize = 0;
     agent_steps_loop: while (agent_steps.allowsStep(config.agent_step_limit, step)) : (step += 1) {
         current_step_index = step + 1;
-        const finishing_root = config.finish_root_iteration and config.origin == .root and
+        // With finish_root_iteration, a root turn and each delegated turn end with one tool-free answer
+        // step, and the step before it warns the model, so a long investigation still answers.
+        const finishing_root = config.finish_root_iteration and
             config.agent_step_limit > 0 and current_step_index == config.agent_step_limit;
+        const closing_turn = config.finish_root_iteration and
+            config.agent_step_limit > 2 and current_step_index + 1 == config.agent_step_limit;
         if (deps.observer) |observer| observer.beginStep(current_step_index);
         defer if (deps.observer) |observer| observer.endStep();
         const step_ctx: TraceContext = .{ .turn_id = turn_id, .step_id = debug_trace.nextStepId(), .subagent_id = config.subagent_id };
@@ -7071,7 +7075,14 @@ fn processQueuedPromptLoop(
         var ephemeral_overlay: std.ArrayList(ChatMessage) = .empty;
         if (finishing_root) try ephemeral_overlay.append(overlay_arena, .{
             .role = .system,
-            .content = "This is the final iteration of this root turn. Tools and delegation are unavailable. Answer the user from evidence already retained in this conversation. Cite only observed authorized references. State unresolved questions, unavailable evidence and material coverage gaps explicitly; do not claim unfinished research is complete.",
+            .content = if (config.origin == .root)
+                "This is the final iteration of this root turn. Tools and delegation are unavailable. Answer the user from evidence already retained in this conversation. Cite only observed authorized references. State unresolved questions, unavailable evidence and material coverage gaps explicitly; do not claim unfinished research is complete."
+            else
+                "This is the final iteration of this delegated task. Tools are unavailable. Hand off what you found: the evidence you read with its references, your findings, and the reads that remain open. Do not claim unfinished work is complete.",
+        });
+        if (closing_turn) try ephemeral_overlay.append(overlay_arena, .{
+            .role = .system,
+            .content = "One iteration remains after this one, and it has no tools. Use this iteration only for the reads you still need, batched together; then answer with the evidence you have.",
         });
         if (skills.explicit) |section| {
             if (section.text.len > 0) try ephemeral_overlay.append(overlay_arena, .{ .role = .system, .content = section.text });
