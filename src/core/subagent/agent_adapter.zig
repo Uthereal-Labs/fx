@@ -324,6 +324,7 @@ pub fn run(
             .provider_capabilities = config.provider_set.select(admission.provider).capabilities,
             .custom_tool_guidance = config.custom_tool_guidance,
             .agent_step_limit = config.tool_context.agent_step_limit,
+            .finish_root_iteration = config.tool_context.finish_root_iteration,
             .max_tool_result_bytes = config.tool_context.max_tool_result_bytes,
             .short_tool_result_handles = config.tool_context.short_tool_result_handles,
             .inline_tool_result_bytes = config.tool_context.inline_tool_result_bytes,

@@ -581,7 +581,7 @@ test "final root iteration rejects tool calls returned after tools are disabled"
     try std.testing.expectEqual(types.TurnTerminationCause.step_limit, hooks.finalized_cause.?);
 }
 
-test "final root iteration stays opt in and does not change child iterations" {
+test "final iteration stays opt in for root and delegated turns" {
     const alloc = std.testing.allocator;
     for ([_]bool{ false, true }) |child| {
         const calls = [_]ToolCall{toolCall("call_1", "read_file", "{\"path\":\"a\"}")};
@@ -599,11 +599,72 @@ test "final root iteration stays opt in and does not change child iterations" {
         var fixture = PromptFixture{};
         var config = fixture.config();
         config.agent_step_limit = 2;
-        config.finish_root_iteration = child;
         config.origin = if (child) .subagent else .root;
         try runFakePrompt(&gateway, &hooks, config, fixture.job());
         try std.testing.expectEqual(types.TurnTerminationCause.step_limit, hooks.finalized_cause.?);
     }
+}
+
+test "final delegated iteration hands off findings without tools" {
+    const alloc = std.testing.allocator;
+    const calls = [_]ToolCall{toolCall("call_1", "read_file", "{\"path\":\"a\"}")};
+    const completions = [_]FakeCompletion{ .{ .tool_calls = &calls }, .{ .content = "Findings from a; b remains open." } };
+    var gateway = FakeGateway.init(alloc, &completions);
+    defer gateway.deinit();
+    const Observe = struct {
+        fn request(value: agent_stream_provider.ModelRequest) !void {
+            if (value.tool_choice == .none) {
+                try std.testing.expect(value.tools.advertised_names.len == 0);
+                var handing_off = false;
+                for (value.instructions) |message| {
+                    if (message.content) |content| handing_off = handing_off or std.mem.find(u8, content, "final iteration of this delegated task") != null;
+                }
+                try std.testing.expect(handing_off);
+            }
+        }
+    };
+    gateway.observe_request = Observe.request;
+    var hooks = FakeAgentRuntimeDeps.init(alloc);
+    defer hooks.deinit();
+    var fixture = PromptFixture{};
+    var config = fixture.config();
+    config.agent_step_limit = 2;
+    config.finish_root_iteration = true;
+    config.origin = .subagent;
+    try runFakePrompt(&gateway, &hooks, config, fixture.job());
+    try std.testing.expectEqual(types.ToolChoice.none, gateway.request_tool_choices.items[1]);
+    try std.testing.expectEqualStrings("Findings from a; b remains open.", hooks.history_assistant_text.?);
+    try std.testing.expectEqual(types.TurnPresentationOutcome.completed, hooks.finalized_outcome.?);
+}
+
+test "the iteration before the final one warns that one tool-free iteration remains" {
+    const alloc = std.testing.allocator;
+    const calls = [_]ToolCall{toolCall("call_1", "read_file", "{\"path\":\"a\"}")};
+    const completions = [_]FakeCompletion{ .{ .tool_calls = &calls }, .{ .tool_calls = &calls }, .{ .content = "Answer." } };
+    var gateway = FakeGateway.init(alloc, &completions);
+    defer gateway.deinit();
+    const Observe = struct {
+        var warnings: [3]bool = .{ false, false, false };
+        var index: usize = 0;
+        fn request(value: agent_stream_provider.ModelRequest) !void {
+            for (value.instructions) |message| {
+                if (message.content) |content| warnings[index] = warnings[index] or std.mem.find(u8, content, "One iteration remains after this one") != null;
+            }
+            index += 1;
+        }
+    };
+    gateway.observe_request = Observe.request;
+    var hooks = FakeAgentRuntimeDeps.init(alloc);
+    defer hooks.deinit();
+    var fixture = PromptFixture{};
+    var config = fixture.config();
+    config.agent_step_limit = 3;
+    config.finish_root_iteration = true;
+    try runFakePrompt(&gateway, &hooks, config, fixture.job());
+    try std.testing.expectEqual(@as(usize, 3), Observe.index);
+    try std.testing.expectEqual([3]bool{ false, true, false }, Observe.warnings);
+    try std.testing.expectEqual(types.ToolChoice.auto, gateway.request_tool_choices.items[1]);
+    try std.testing.expectEqual(types.ToolChoice.none, gateway.request_tool_choices.items[2]);
 }
 
 test "processQueuedPrompt step limit persists malformed argument failure execution" {
